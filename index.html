@@ -391,27 +391,12 @@ function dropSupport(rg) {             // what it stood on is gone: it falls
 }
 function addApple(p) {
   if (rigs.length >= MAX_APPLES) removeApple(rigs[0]);
-  const { g: apple, body, v, scanned } = makeApple();
-  const geo = forkGeo.clone(); geo.userData.o = forkGeo.userData.o;
-  const fmat = FORK_MATS[(Math.random() * FORK_MATS.length) | 0];
-  const rg = {
-    g: new T.Group(), apple, body, v, scanned, geo, forks: [], lastBend: '',
-    mode: 'ground', H: 0, V: 0, c: 0, cv: 0, cTarget: 0, press: null, support: null, supporting: null,
-    yaw: rand(0, Math.PI * 2), spin: 0, tilt: 0, tiltAmp: 0, tiltT: 0, tiltAxis: new T.Vector3(1, 0, 0),
-  };
-  rg.g.add(apple);
-  for (let i = 0; i < N; i++) {
-    const pivot = new T.Group(), yawG = new T.Group(); yawG.add(pivot);
-    const m = new T.Mesh(geo, fmat); m.castShadow = true; m.renderOrder = fmat.transparent ? 2 : 0; pivot.add(m);
-    const phi = i / N * Math.PI * 2 + rand(-0.12, 0.12);
-    yawG.rotation.y = -phi;
-    rg.g.add(yawG); rg.forks.push({ yawG, pivot, phi });
-  }
-  rg.g.position.set(p.x, 0, p.z);
   // every third one: if two free apples are standing, push them together and set the new one on top
+  const here = new T.Vector3(p.x, 0, p.z);
   const free = rigs.filter(r => r.mode === 'ground' && !r.support && !r.supporting);
+  let pair = null;
   if (free.length >= 2) {
-    free.sort((a, b) => a.g.position.distanceTo(rg.g.position) - b.g.position.distanceTo(rg.g.position));
+    free.sort((a, b) => a.g.position.distanceTo(here) - b.g.position.distanceTo(here));
     const [a, b] = free;
     const mid = a.g.position.clone().add(b.g.position).multiplyScalar(0.5).setY(0);
     const dir = b.g.position.clone().sub(a.g.position).setY(0);
@@ -419,8 +404,31 @@ function addApple(p) {
     dir.normalize().multiplyScalar(STACK_GAP / 2);
     a.g.position.set(mid.x - dir.x, 0, mid.z - dir.z);
     b.g.position.set(mid.x + dir.x, 0, mid.z + dir.z);
-    rg.g.position.set(mid.x, 0, mid.z);
-    rg.support = [a, b]; a.supporting = rg; b.supporting = rg;
+    here.copy(mid);
+    pair = { a, b, dir };
+  }
+  const { g: apple, body, v, scanned } = makeApple();
+  const geo = forkGeo.clone(); geo.userData.o = forkGeo.userData.o;
+  const fmat = FORK_MATS[(Math.random() * FORK_MATS.length) | 0];
+  const rg = {
+    g: new T.Group(), apple, body, v, scanned, geo, forks: [], lastBend: '',
+    mode: 'ground', H: 0, V: 0, c: 0, cv: 0, cTarget: 0, press: null, support: null, supporting: null,
+    yaw: pair ? 0 : rand(0, Math.PI * 2), spin: 0, tilt: 0, tiltAmp: 0, tiltT: 0, tiltAxis: new T.Vector3(1, 0, 0),
+  };
+  rg.g.add(apple);
+  // the apple on top gets just two forks, one resting on each apple below
+  const phis = pair
+    ? [Math.atan2(-pair.dir.z, -pair.dir.x), Math.atan2(pair.dir.z, pair.dir.x)]
+    : Array.from({ length: N }, (_, i) => i / N * Math.PI * 2 + rand(-0.12, 0.12));
+  for (const phi of phis) {
+    const pivot = new T.Group(), yawG = new T.Group(); yawG.add(pivot);
+    const m = new T.Mesh(geo, fmat); m.castShadow = true; pivot.add(m);
+    yawG.rotation.y = -phi;
+    rg.g.add(yawG); rg.forks.push({ yawG, pivot, phi });
+  }
+  rg.g.position.copy(here);
+  if (pair) {
+    rg.support = [pair.a, pair.b]; pair.a.supporting = rg; pair.b.supporting = rg;
     rg.H = floorOf(rg);
   }
   scene.add(rg.g); rigs.push(rg);
@@ -824,7 +832,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v16 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v17 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
