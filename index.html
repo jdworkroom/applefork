@@ -6,7 +6,7 @@
 <title>Fork Apple AR</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
-#camerafeed,#handfx{position:fixed;display:block}
+#camerafeed,#handfx{position:fixed;display:block;width:var(--cw,100vw)!important;height:var(--ch,100vh)!important;left:var(--cl,0)!important;top:var(--ct,0)!important}
 #handfx{pointer-events:none;z-index:2}
 #intro{position:fixed;inset:0;display:grid;place-items:center;background:#0d0d0d;z-index:5;transition:opacity .4s}
 #intro.gone{opacity:0;pointer-events:none}
@@ -397,9 +397,10 @@ function sizeCanvas() {
   let w = innerWidth, hh = w / ar;
   if (hh > innerHeight) { hh = innerHeight; w = hh * ar; }
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  for (const el of [canvas, fx]) {
-    Object.assign(el.style, { width: w + 'px', height: hh + 'px', left: (innerWidth - w) / 2 + 'px', top: (innerHeight - hh) / 2 + 'px' });
-  }
+  // set through CSS variables with !important: the 3D renderer rewrites the canvas's inline size to its pixel size
+  const rs = document.documentElement.style;
+  rs.setProperty('--cw', w + 'px'); rs.setProperty('--ch', hh + 'px');
+  rs.setProperty('--cl', (innerWidth - w) / 2 + 'px'); rs.setProperty('--ct', (innerHeight - hh) / 2 + 'px');
   canvas.width = Math.round(w * dpr); canvas.height = Math.round(hh * dpr);
   fx.width = Math.round(w * Math.min(dpr, 1.5)); fx.height = Math.round(hh * Math.min(dpr, 1.5));
 }
@@ -439,7 +440,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v5 · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v6 · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
