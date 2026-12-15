@@ -349,17 +349,17 @@ const FORK_MATS = [
   new T.MeshPhysicalMaterial({ color: 0xf6f6f2, roughness: 0.3, clearcoat: 0.35, clearcoatRoughness: 0.4 }),               // white
   new T.MeshPhysicalMaterial({ color: 0x141414, roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.3 }),               // black
 ];
-function bendFork(rg, b) {
+function bendFork(u, b) {
   const key = b.toFixed(4);
-  if (key === rg.lastBend) return;
-  rg.lastBend = key;
-  const o = forkGeo.userData.o, p = rg.geo.attributes.position.array;
+  if (key === u.lastBend) return;
+  u.lastBend = key;
+  const o = forkGeo.userData.o, p = u.geo.attributes.position.array;
   for (let i = 0; i < p.length; i += 3) {
     const x = o[i];
     p[i + 1] = o[i + 1] + b * Math.sin(Math.PI * Math.min(1, Math.max(0, x / L)));
   }
-  rg.geo.attributes.position.needsUpdate = true;
-  rg.geo.computeVertexNormals();
+  u.geo.attributes.position.needsUpdate = true;
+  u.geo.computeVertexNormals();
 }
 function buildScene() {
   scene.add(new T.HemisphereLight(0xffffff, 0x7a5a3a, 1.1));
@@ -376,101 +376,114 @@ function buildScene() {
   scene.add(reticle);
   forkGeo = loadForkGeo();
 }
-const STACK_GAP = 1.0;                 // distance between the two apples that carry a third
-// height the top apple's fork feet rest at: on the shoulders of the two apples below
-function floorOf(rg) {
-  const s = rg.support;
-  if (!s) return 0;
-  if (s.some(x => !rigs.includes(x) || x.mode !== 'ground')) { dropSupport(rg); return null; }
-  return (s[0].apple.position.y + s[1].apple.position.y) / 2 + R * 0.72;
-}
-function dropSupport(rg) {             // what it stood on is gone: it falls
-  if (rg.support) for (const x of rg.support) if (x.supporting === rg) x.supporting = null;
-  rg.support = null;
-  if (rg.mode === 'ground' && rg.H > 0) { rg.mode = 'air'; rg.V = 0; rg.tiltAxis.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize(); rg.tiltAmp = 0.15; rg.tiltT = 0; }
-}
-function addApple(p) {
-  if (rigs.length >= MAX_APPLES) removeApple(rigs[0]);
-  // every third one: if two free apples are standing, push them together and set the new one on top
-  const here = new T.Vector3(p.x, 0, p.z);
-  const free = rigs.filter(r => r.mode === 'ground' && !r.support && !r.supporting);
-  let pair = null;
-  if (free.length >= 2) {
-    free.sort((a, b) => a.g.position.distanceTo(here) - b.g.position.distanceTo(here));
-    const [a, b] = free;
-    const mid = a.g.position.clone().add(b.g.position).multiplyScalar(0.5).setY(0);
-    const dir = b.g.position.clone().sub(a.g.position).setY(0);
-    if (dir.lengthSq() < 1e-6) dir.set(1, 0, 0);
-    dir.normalize().multiplyScalar(STACK_GAP / 2);
-    a.g.position.set(mid.x - dir.x, 0, mid.z - dir.z);
-    b.g.position.set(mid.x + dir.x, 0, mid.z + dir.z);
-    here.copy(mid);
-    pair = { a, b, dir };
-  }
-  const { g: apple, body, v, scanned } = makeApple();
+// A rig is one thing that jumps: either a single apple on its forks, or a stack of three
+// (two apples on the floor, a third on top held by two forks whose ends are stuck into the lower two).
+const STACK_GAP = 1.5;                  // distance between the two lower apples of a stack
+const EMBED = 0.12;                     // how far into the lower apple the top fork's handle goes (in and up)
+const TOP_DX = STACK_GAP / 2 - EMBED - ATT_R;
+const TOP_DY = Math.sqrt(L * L - TOP_DX * TOP_DX);
+const TOP_RISE = EMBED + TOP_DY - ATT_Y;       // top apple centre above the lower apples' centres
+
+function makeUnit(phis, fmat, v) {
+  const { g: apple, body, v: vv, scanned } = makeApple(v);
   const geo = forkGeo.clone(); geo.userData.o = forkGeo.userData.o;
-  const fmat = FORK_MATS[(Math.random() * FORK_MATS.length) | 0];
-  const rg = {
-    g: new T.Group(), apple, body, v, scanned, geo, forks: [], lastBend: '',
-    mode: 'ground', H: 0, V: 0, c: 0, cv: 0, cTarget: 0, press: null, support: null, supporting: null,
-    yaw: pair ? 0 : rand(0, Math.PI * 2), spin: 0, tilt: 0, tiltAmp: 0, tiltT: 0, tiltAxis: new T.Vector3(1, 0, 0),
-  };
-  rg.g.add(apple);
-  // the apple on top gets just two forks, one resting on each apple below
-  const phis = pair
-    ? [Math.atan2(-pair.dir.z, -pair.dir.x), Math.atan2(pair.dir.z, pair.dir.x)]
-    : Array.from({ length: N }, (_, i) => i / N * Math.PI * 2 + rand(-0.12, 0.12));
+  const u = { g: new T.Group(), apple, body, v: vv, scanned, geo, forks: [], lastBend: '' };
+  u.g.add(apple);
   for (const phi of phis) {
     const pivot = new T.Group(), yawG = new T.Group(); yawG.add(pivot);
     const m = new T.Mesh(geo, fmat); m.castShadow = true; pivot.add(m);
     yawG.rotation.y = -phi;
-    rg.g.add(yawG); rg.forks.push({ yawG, pivot, phi });
+    u.g.add(yawG); u.forks.push({ yawG, pivot, phi });
   }
-  rg.g.position.copy(here);
-  if (pair) {
-    rg.support = [pair.a, pair.b]; pair.a.supporting = rg; pair.b.supporting = rg;
-    rg.H = floorOf(rg);
-  }
+  return u;
+}
+const legPhis = () => Array.from({ length: N }, (_, i) => i / N * Math.PI * 2 + rand(-0.12, 0.12));
+const randMat = () => FORK_MATS[(Math.random() * FORK_MATS.length) | 0];
+function newRig(units, top, pos, yaw) {
+  const rg = {
+    g: new T.Group(), units, top,
+    mode: 'ground', H: 0, V: 0, c: 0, cv: 0, cTarget: 0, press: null,
+    yaw, spin: 0, tilt: 0, tiltAmp: 0, tiltT: 0, tiltAxis: new T.Vector3(1, 0, 0),
+  };
+  for (const u of units) rg.g.add(u.g);
+  if (top) rg.g.add(top.g);
+  rg.g.position.copy(pos);
   scene.add(rg.g); rigs.push(rg);
   layout(rg);
   return rg;
 }
-function disposeBody(rg) {
-  if (rg.body.userData.mat) rg.body.userData.mat.dispose();
-  else { rg.body.material.map.dispose(); rg.body.material.bumpMap.dispose(); rg.body.material.dispose(); }
+const allUnits = rg => rg.top ? [...rg.units, rg.top] : rg.units;
+
+function addApple(p) {
+  if (rigs.length >= MAX_APPLES) removeApple(rigs[0]);
+  const here = new T.Vector3(p.x, 0, p.z);
+  // every third one: two single apples standing -> they join the new one into a stack
+  const free = rigs.filter(r => r.mode === 'ground' && !r.top && !r.press);
+  if (free.length >= 2) {
+    free.sort((a, b) => a.g.position.distanceTo(here) - b.g.position.distanceTo(here));
+    const [a, b] = free;
+    const mid = a.g.position.clone().add(b.g.position).multiplyScalar(0.5).setY(0);
+    const d = b.g.position.clone().sub(a.g.position).setY(0);
+    if (d.lengthSq() < 1e-6) d.set(1, 0, 0);
+    d.normalize();
+    const yaw = Math.atan2(-d.z, d.x);          // stack's own x axis runs from a to b
+    const ua = a.units[0], ub = b.units[0];
+    for (const old of [a, b]) { scene.remove(old.g); old.g.remove(old.units[0].g); rigs.splice(rigs.indexOf(old), 1); }
+    ua.g.position.set(-STACK_GAP / 2, 0, 0); ua.g.rotation.y = a.yaw - yaw;
+    ub.g.position.set(STACK_GAP / 2, 0, 0); ub.g.rotation.y = b.yaw - yaw;
+    ua.lastBend = ub.lastBend = '';
+    const top = makeUnit([Math.PI, 0], randMat());   // forks point at a (-x) and b (+x)
+    return newRig([ua, ub], top, mid, yaw);
+  }
+  return newRig([makeUnit(legPhis(), randMat())], null, here, rand(0, Math.PI * 2));
+}
+function disposeUnit(u) {
+  u.geo.dispose();
+  if (u.body.userData.mat) u.body.userData.mat.dispose();
+  else { u.body.material.map.dispose(); u.body.material.bumpMap.dispose(); u.body.material.dispose(); }
 }
 function upgradeApples() {           // swap painted apples for the scanned one once it has loaded
-  for (const rg of rigs) {
-    if (rg.scanned) continue;
-    disposeBody(rg);
-    rg.g.remove(rg.apple);
-    const n = makeApple(rg.v);
-    rg.apple = n.g; rg.body = n.body; rg.scanned = n.scanned;
-    rg.g.add(rg.apple); layout(rg);
+  for (const rg of rigs) for (const u of allUnits(rg)) {
+    if (u.scanned) continue;
+    if (u.body.userData.mat) u.body.userData.mat.dispose();
+    else { u.body.material.map.dispose(); u.body.material.bumpMap.dispose(); u.body.material.dispose(); }
+    u.g.remove(u.apple);
+    const n = makeApple(u.v);
+    u.apple = n.g; u.body = n.body; u.scanned = n.scanned;
+    u.g.add(u.apple);
+    layout(rg);
   }
 }
 function removeApple(rg) {
-  if (rg.supporting) { const top = rg.supporting; rg.supporting = null; dropSupport(top); }
-  if (rg.support) for (const x of rg.support) if (x.supporting === rg) x.supporting = null;
   scene.remove(rg.g);
-  rg.geo.dispose();
-  disposeBody(rg);
+  for (const u of allUnits(rg)) disposeUnit(u);
   if (handRig === rg) handRig = null;
   if (touchRig === rg) touchRig = null;
   rigs.splice(rigs.indexOf(rg), 1);
 }
 function layout(rg) {
   const y = Y0 - rg.c;
-  rg.apple.position.y = y;
   const k = Math.max(0, rg.c) / CMAX;
-  rg.apple.scale.set(1 + 0.16 * k, 1 - 0.14 * k, 1 + 0.16 * k);
   const py = y + ATT_Y, dy = Math.max(0.02, py - 0.006);
   const a = Math.asin(Math.min(1, dy / L));          // legs keep their length and splay outward
-  for (const f of rg.forks) {
-    f.yawG.position.set(Math.cos(f.phi) * ATT_R, py, Math.sin(f.phi) * ATT_R);
-    f.pivot.rotation.z = -a;
+  for (const u of rg.units) {
+    u.apple.position.y = y;
+    u.apple.scale.set(1 + 0.16 * k, 1 - 0.14 * k, 1 + 0.16 * k);
+    for (const f of u.forks) {
+      f.yawG.position.set(Math.cos(f.phi) * ATT_R, py, Math.sin(f.phi) * ATT_R);
+      f.pivot.rotation.z = -a;
+    }
+    bendFork(u, 0.025 * k);                          // a hint of flex while pressed
   }
-  bendFork(rg, 0.025 * k);                           // a hint of flex while pressed
+  if (rg.top) {                                      // rides on the two lower apples, rigidly
+    const t = rg.top, ty = y + TOP_RISE;
+    t.apple.position.y = ty;
+    for (const f of t.forks) {
+      f.yawG.position.set(Math.cos(f.phi) * ATT_R, ty + ATT_Y, Math.sin(f.phi) * ATT_R);
+      f.pivot.rotation.z = -Math.atan2(TOP_DY, TOP_DX);
+    }
+    bendFork(t, 0);
+  }
 }
 
 // ---------- helpers ----------
@@ -491,21 +504,29 @@ function hitApple(px, py) {
   camReady(); ray.setFromCamera(ndc(px, py), camera);
   let best = null, bd = Infinity;
   for (const rg of rigs) {
-    const objs = [rg.body]; for (const f of rg.forks) objs.push(...f.pivot.children);
+    const objs = [];
+    for (const u of allUnits(rg)) { objs.push(u.body); for (const f of u.forks) objs.push(...f.pivot.children); }
     const hit = ray.intersectObjects(objs, true)[0];
     if (hit && hit.distance < bd) { bd = hit.distance; best = rg; }
   }
   return best;
 }
 const _w = new T.Vector3(), _r = new T.Vector3();
-function appleOnScreen(rg) {
+// the rig's apple nearest to a screen point (any of the three in a stack)
+function appleOnScreen(rg, nx, ny) {
   const r = canvas.getBoundingClientRect();
-  rg.apple.getWorldPosition(_w);
   _r.setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(R);
-  const p = _w.clone().project(camera), q = _w.clone().add(_r).project(camera);
-  const sx = (p.x + 1) / 2 * r.width, sy = (1 - p.y) / 2 * r.height;
-  const qx = (q.x + 1) / 2 * r.width, qy = (1 - q.y) / 2 * r.height;
-  return { x: sx, y: sy, r: Math.hypot(qx - sx, qy - sy), front: p.z < 1 };
+  let best = null;
+  for (const u of allUnits(rg)) {
+    u.apple.getWorldPosition(_w);
+    const p = _w.clone().project(camera), q = _w.clone().add(_r).project(camera);
+    const sx = (p.x + 1) / 2 * r.width, sy = (1 - p.y) / 2 * r.height;
+    const qx = (q.x + 1) / 2 * r.width, qy = (1 - q.y) / 2 * r.height;
+    const o = { x: sx, y: sy, r: Math.hypot(qx - sx, qy - sy), front: p.z < 1 };
+    o.d = Math.hypot(nx - sx, ny - sy);
+    if (!best || o.d < best.d) best = o;
+  }
+  return best;
 }
 
 // ---------- press / launch ----------
@@ -521,11 +542,11 @@ function release(rg) {
   const k = Math.min(1, Math.max(0, rg.c) / CMAX);
   if (k > 0.2) {
     rg.mode = 'air';
-    if (rg.support) { for (const x of rg.support) if (x.supporting === rg) x.supporting = null; rg.support = null; }
-    rg.V = VMAX * k;
-    rg.spin = (Math.random() < 0.5 ? -1 : 1) * (1 + 3.5 * k * Math.random() + k);
+    const heavy = rg.top ? 0.45 : 1;               // a stack of three turns less
+    rg.V = VMAX * k * (rg.top ? 0.85 : 1);
+    rg.spin = (Math.random() < 0.5 ? -1 : 1) * (1 + 3.5 * k * Math.random() + k) * heavy;
     rg.tiltAxis.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
-    rg.tiltAmp = 0.06 + 0.25 * k * Math.random(); rg.tiltT = 0;
+    rg.tiltAmp = (0.06 + 0.25 * k * Math.random()) * heavy; rg.tiltT = 0;
     rg.c = 0; rg.cv = 0;
     pop(k);
   }
@@ -568,15 +589,15 @@ function handStep(now) {
     let best = null, bd = Infinity;
     for (const rg of rigs) {
       if (rg.mode !== 'ground' || rg.press) continue;
-      const a = appleOnScreen(rg);
+      const a = appleOnScreen(rg, px, py);
       if (!a.front) continue;
-      const d = Math.hypot(px - a.x, py - a.y);
+      const d = a.d;
       if (d < a.r * 1.8 + size * 0.3 && d < bd) { bd = d; best = rg; }
     }
     if (best && beginPress(best, 'hand', { y0: py, s0: size })) handRig = best;
     return;
   }
-  const rg = handRig, a = appleOnScreen(rg);
+  const rg = handRig, a = appleOnScreen(rg, px, py);
   const dist = Math.hypot(px - a.x, py - a.y);
   rg.press.lost = 0;
   const prog = Math.max(0, (py - rg.press.y0) / (a.r * 1.2)) + Math.max(0, size / rg.press.s0 - 1) * 1.5;
@@ -714,8 +735,7 @@ function step(rg, dt) {
     }
     rg.spin *= Math.exp(-dt * 4);
     rg.tiltAmp *= Math.exp(-dt * 10);
-    const f = floorOf(rg);
-    if (f !== null) rg.H = f;
+    rg.H = 0;
   } else {
     rg.V -= G * dt; rg.H += rg.V * dt;
     rg.tiltT += dt;
@@ -832,7 +852,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v17 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v18 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
