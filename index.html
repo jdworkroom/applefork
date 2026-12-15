@@ -39,6 +39,7 @@ import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@m
 const T = window.THREE;
 const $ = id => document.getElementById(id);
 const canvas = $('camerafeed');
+const DEBUG = location.search.includes('debug');
 const showErr = e => { const el = $('err'); el.textContent = String(e && e.message || e); el.style.display = 'block'; console.error(e); };
 
 // ---------- tuning ----------
@@ -64,6 +65,8 @@ let actx = null;
 let handLm = null, handAt = 0;
 const fx = $('handfx'), fxc = fx.getContext('2d');
 const mask = document.createElement('canvas'), mc = mask.getContext('2d');
+const frameCv = document.createElement('canvas'), fcx = frameCv.getContext('2d');
+let frameReady = false;
 const FINGERS = [[0,1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]];
 const ray = new T.Raycaster();
 
@@ -265,17 +268,14 @@ async function initHands() {
     catch { hands = await HandLandmarker.createFromOptions(fs, opts("CPU")); }
   } catch (e) { showErr(e); }
 }
-function lmToScreen(lm) {
+function lmToScreen(lm) {   // landmarks come from the exact frame on screen, so this is a straight scale
   const r = canvas.getBoundingClientRect();
-  const vw = video.videoWidth, vh = video.videoHeight;
-  const s = Math.max(r.width / vw, r.height / vh);
-  const ox = (r.width - vw * s) / 2, oy = (r.height - vh * s) / 2;
-  return { x: lm.x * vw * s + ox, y: lm.y * vh * s + oy };
+  return { x: lm.x * r.width, y: lm.y * r.height };
 }
 function handStep(now) {
-  if (!hands || !video || video.readyState < 2 || !placed) return;
+  if (!hands || !frameReady || !placed) return;
   let res;
-  try { res = hands.detectForVideo(video, now); } catch { return; }
+  try { res = hands.detectForVideo(frameCv, now); } catch { return; }
   const lm = res && res.landmarks && res.landmarks[0];
   handLm = lm || null; if (lm) handAt = now;
   if (!lm) {
@@ -307,7 +307,7 @@ function handStep(now) {
 function drawHand(now) {
   const W = fx.width, Hh = fx.height;
   fxc.clearRect(0, 0, W, Hh);
-  if (!handLm || !video || now - handAt > 250 || !placed) return;
+  if (!handLm || !frameReady || now - handAt > 250 || !placed) return;
   const r = canvas.getBoundingClientRect(), k = W / r.width;
   const pts = handLm.map(p => { const q = lmToScreen(p); return [q.x * k, q.y * k]; });
   const palm = Math.hypot(pts[0][0] - pts[9][0], pts[0][1] - pts[9][1]);
@@ -318,19 +318,18 @@ function drawHand(now) {
   mc.beginPath();
   for (const i of [0, 1, 2, 5, 9, 13, 17]) mc.lineTo(pts[i][0], pts[i][1]);
   mc.closePath(); mc.fill();
-  mc.lineWidth = palm * 0.42; mc.stroke();
+  mc.lineWidth = palm * 0.22; mc.stroke();
   for (const f of FINGERS) {
-    mc.lineWidth = palm * (f[0] === 0 ? 0.36 : 0.3);
+    mc.lineWidth = palm * (f[0] === 0 ? 0.27 : 0.22);
     mc.beginPath(); f.forEach((i, j) => j ? mc.lineTo(pts[i][0], pts[i][1]) : mc.moveTo(pts[i][0], pts[i][1])); mc.stroke();
   }
   // wrist / forearm going off toward the edge of the frame
   const wx = pts[0][0] - pts[9][0], wy = pts[0][1] - pts[9][1];
-  mc.lineWidth = palm * 0.75;
+  mc.lineWidth = palm * 0.62;
   mc.beginPath(); mc.moveTo(pts[0][0], pts[0][1]); mc.lineTo(pts[0][0] + wx * 3, pts[0][1] + wy * 3); mc.stroke();
-  // camera pixels, cropped the same way as the feed, kept only inside the mask
-  const vw = video.videoWidth, vh = video.videoHeight, s = Math.max(W / vw, Hh / vh);
+  // the camera frame exactly as it was drawn this frame, kept only inside the mask
   fxc.globalCompositeOperation = 'source-over';
-  fxc.drawImage(video, (W - vw * s) / 2, (Hh - vh * s) / 2, vw * s, vh * s);
+  fxc.drawImage(frameCv, 0, 0, W, Hh);
   fxc.globalCompositeOperation = 'destination-in';
   fxc.drawImage(mask, 0, 0, W, Hh);
   fxc.globalCompositeOperation = 'source-over';
@@ -404,6 +403,14 @@ function sizeCanvas() {
   canvas.width = Math.round(w * dpr); canvas.height = Math.round(hh * dpr);
   fx.width = Math.round(w * Math.min(dpr, 1.5)); fx.height = Math.round(hh * Math.min(dpr, 1.5));
 }
+const grabModule = {     // runs after the camera feed is drawn and before three.js draws the apple
+  name: 'frame-grab',
+  onRender: () => {
+    if (!placed || !scene) return;
+    if (frameCv.width !== fx.width || frameCv.height !== fx.height) { frameCv.width = fx.width; frameCv.height = fx.height; }
+    try { fcx.drawImage(canvas, 0, 0, frameCv.width, frameCv.height); frameReady = true; } catch {}
+  },
+};
 const appModule = {
   name: 'fork-apple',
   onStart: () => {
@@ -429,6 +436,11 @@ const appModule = {
       if (p) reticle.position.set(p.x, 0.003, p.z);
     }
     if ((frame++ & 1) === 0) handStep(now);
+    if (DEBUG && (frame % 30) === 0) {
+      const r = canvas.getBoundingClientRect(), el = $('err');
+      el.style.display = 'block';
+      el.textContent = `win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+    }
     drawHand(now);
     const sub = 4;
     for (let i = 0; i < sub; i++) step(dt / sub);
@@ -454,6 +466,7 @@ $('go').addEventListener('click', () => {
     XR8.XrController.configure({ scale: 'responsive' });
     XR8.addCameraPipelineModules([
       XR8.GlTextureRenderer.pipelineModule(),
+      grabModule,
       XR8.Threejs.pipelineModule(),
       XR8.XrController.pipelineModule(),
       appModule,
