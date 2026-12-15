@@ -72,7 +72,7 @@ let video = null, hands = null, frame = 0, lastT = performance.now();
 let actx = null;
 let handLm = null, handAt = 0;
 const fx = $('handfx'), fxc = fx.getContext('2d');
-const mask = document.createElement('canvas'), mc = mask.getContext('2d');
+const mask = document.createElement('canvas'), mcx = mask.getContext('2d');
 const frameCv = document.createElement('canvas'), fcx = frameCv.getContext('2d');
 let frameReady = false;
 const FINGERS = [[0,1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]];
@@ -496,7 +496,7 @@ function handStep(now) {
   let res;
   try { res = hands.detectForVideo(frameCv, now); } catch { return; }
   const lm = res && res.landmarks && res.landmarks[0];
-  handLm = lm || null; if (lm) handAt = now;
+  handLm = lm || null; if (lm) { handAt = now; maskDirty = true; }
   if (!lm) {
     if (handRig) { handRig.press.lost += 1; if (handRig.press.lost > 4) release(handRig); }
     return;
@@ -529,30 +529,113 @@ function handStep(now) {
   const lifting = rg.press.maxC > CMAX * 0.25 && rg.cTarget < rg.press.maxC * 0.45;
   if (away || lifting) release(rg);
 }
+// Hand cut-out: landmarks give a rough, padded area; inside it each pixel is kept or dropped by
+// comparing its colour with skin sampled from the palm in this very frame. A thin core along the
+// bones is always kept (no holes), the forearm/sleeve is kept as a band.
+const work = document.createElement('canvas'), wcx = work.getContext('2d', { willReadFrequently: true });
+const zone = document.createElement('canvas'), zcx = zone.getContext('2d', { willReadFrequently: true });
+const MS = 0.35;                                    // processing scale (of the overlay size)
+const BONES = [[0, 5], [0, 17], [5, 17], [0, 9], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12], [13, 14], [14, 15], [15, 16], [17, 18], [18, 19], [19, 20]];
+let prevA = null, prevBox = '', maskDirty = false, maskOk = false;
+const med = arr => { const s = [...arr].sort((a, b) => a - b); return s[s.length >> 1]; };
+
+// Hand cut-out, rebuilt whenever new landmarks arrive: landmarks give a padded area; inside it each
+// pixel is kept or dropped by comparing its colour with skin sampled along the finger bones in this
+// very frame. A thin core along the bones is always kept, the forearm/sleeve is kept as a band.
+function refineMask() {
+  const W = fx.width, Hh = fx.height;
+  const r = canvas.getBoundingClientRect(), k = W / r.width;
+  const ww = Math.max(8, Math.round(W * MS)), wh = Math.max(8, Math.round(Hh * MS)), q = ww / W;
+  if (work.width !== ww || work.height !== wh) { work.width = zone.width = mask.width = ww; work.height = zone.height = mask.height = wh; prevA = null; }
+  const pts = handLm.map(p => { const s = lmToScreen(p); return [s.x * k * q, s.y * k * q]; });
+  const palm = Math.hypot(pts[0][0] - pts[9][0], pts[0][1] - pts[9][1]);
+  // region of interest around the hand only
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const pad = palm * 0.5;
+  const rx = Math.max(0, Math.floor(x0 - pad)), ry = Math.max(0, Math.floor(y0 - pad));
+  const rw = Math.min(ww, Math.ceil(x1 + pad)) - rx, rh = Math.min(wh, Math.ceil(y1 + pad)) - ry;
+  mcx.clearRect(0, 0, ww, wh);
+  if (rw > 2 && rh > 2) {
+    zcx.lineCap = zcx.lineJoin = 'round';
+    const shape = (color, palmW, fingW, thumbW) => {
+      zcx.clearRect(rx, ry, rw, rh);
+      zcx.fillStyle = zcx.strokeStyle = color;
+      zcx.beginPath(); for (const i of [0, 1, 2, 5, 9, 13, 17]) zcx.lineTo(pts[i][0], pts[i][1]); zcx.closePath();
+      zcx.fill(); zcx.lineWidth = palmW; zcx.stroke();
+      for (const f of FINGERS) {
+        zcx.lineWidth = f[0] === 0 ? thumbW : fingW;
+        zcx.beginPath(); f.forEach((i, j) => j ? zcx.lineTo(pts[i][0], pts[i][1]) : zcx.moveTo(pts[i][0], pts[i][1])); zcx.stroke();
+      }
+      return zcx.getImageData(rx, ry, rw, rh).data;
+    };
+    const zr = shape('#f00', palm * 0.45, palm * 0.4, palm * 0.45);   // padded search area
+    const zi = shape('#f00', palm * 0.12, palm * 0.2, palm * 0.24);   // well inside the hand
+    const zg = shape('#f00', palm * 0.06, palm * 0.08, palm * 0.1);   // always-hand core
+    wcx.drawImage(frameCv, 0, 0, ww, wh);
+    const px = wcx.getImageData(rx, ry, rw, rh).data;
+    // skin colour from this frame (median, so samples that miss the hand don't matter)
+    const crs = [], cbs = [];
+    for (const [i, j] of BONES) for (const t of [0.3, 0.5, 0.7]) {
+      const x = Math.round(pts[i][0] + (pts[j][0] - pts[i][0]) * t) - rx, y = Math.round(pts[i][1] + (pts[j][1] - pts[i][1]) * t) - ry;
+      if (x < 0 || y < 0 || x >= rw || y >= rh) continue;
+      const o = (y * rw + x) * 4, R = px[o], G = px[o + 1], B = px[o + 2];
+      crs.push(0.5 * R - 0.4187 * G - 0.0813 * B); cbs.push(-0.1687 * R - 0.3313 * G + 0.5 * B);
+    }
+    if (crs.length >= 4) {
+      const mCr = med(crs), mCb = med(cbs);
+      const dCr = Math.max(3.5, med(crs.map(v => Math.abs(v - mCr))) * 1.4826), dCb = Math.max(3.5, med(cbs.map(v => Math.abs(v - mCb))) * 1.4826);
+      const N = rw * rh, A = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        const o = i * 4;
+        if (zg[o]) { A[i] = 1; continue; }
+        if (!zr[o]) continue;
+        const R = px[o], G = px[o + 1], B = px[o + 2];
+        const cr = 0.5 * R - 0.4187 * G - 0.0813 * B, cb = -0.1687 * R - 0.3313 * G + 0.5 * B;
+        const d = Math.sqrt(((cr - mCr) / dCr) ** 2 + ((cb - mCb) / dCb) ** 2);
+        const inner = zi[o] > 0;
+        const lo = inner ? 4.5 : 2.2, hi = inner ? 7 : 3.6;
+        let a = d < lo ? 1 : d > hi ? 0 : 1 - (d - lo) / (hi - lo);
+        if (inner && a < 1) {                                     // pale highlights on skin carry little colour
+          const Y = 0.299 * R + 0.587 * G + 0.114 * B;
+          if (Y > 150 && Math.abs(cr) + Math.abs(cb) < 22) a = 1;
+        }
+        A[i] = a;
+      }
+      for (let y = 1; y < rh - 1; y++) for (let x = 1; x < rw - 1; x++) {   // close pin-holes
+        const i = y * rw + x;
+        if (A[i] >= 0.5 || !zr[i * 4]) continue;
+        const s = A[i - 1] + A[i + 1] + A[i - rw] + A[i + rw] + A[i - rw - 1] + A[i - rw + 1] + A[i + rw - 1] + A[i + rw + 1];
+        if (s >= 5.5) A[i] = 1;
+      }
+      const box = `${rx},${ry},${rw},${rh}`, blend = prevA && prevBox === box;
+      const out = mcx.createImageData(rw, rh), od = out.data;
+      for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {   // soft edge + light smoothing over time
+        let s = 0, c = 0;
+        for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= rh) continue;
+          for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx < 0 || xx >= rw) continue; s += A[yy * rw + xx]; c++; } }
+        const i = y * rw + x;
+        let a = s / c;
+        if (blend) a = a * 0.7 + prevA[i] * 0.3;
+        const o = i * 4; od[o] = od[o + 1] = od[o + 2] = 255; od[o + 3] = a * 255;
+      }
+      prevA = new Float32Array(N); for (let i = 0; i < N; i++) prevA[i] = od[i * 4 + 3] / 255; prevBox = box;
+      mcx.putImageData(out, rx, ry);
+    }
+  }
+  // forearm / sleeve band
+  const wx = pts[0][0] - pts[9][0], wy = pts[0][1] - pts[9][1];
+  mcx.globalCompositeOperation = 'source-over'; mcx.strokeStyle = '#fff'; mcx.lineCap = 'round'; mcx.lineWidth = palm * 0.62;
+  mcx.beginPath(); mcx.moveTo(pts[0][0] + wx * 0.25, pts[0][1] + wy * 0.25); mcx.lineTo(pts[0][0] + wx * 3, pts[0][1] + wy * 3); mcx.stroke();
+  maskOk = true;
+}
+
 function drawHand(now) {
   const W = fx.width, Hh = fx.height;
   fxc.clearRect(0, 0, W, Hh);
-  if (!handLm || !frameReady || now - handAt > 250 || !placed) return;
-  const r = canvas.getBoundingClientRect(), k = W / r.width;
-  const pts = handLm.map(p => { const q = lmToScreen(p); return [q.x * k, q.y * k]; });
-  const palm = Math.hypot(pts[0][0] - pts[9][0], pts[0][1] - pts[9][1]);
-  const ms = 0.5;                                   // mask at half resolution -> soft edge
-  mask.width = Math.round(W * ms); mask.height = Math.round(Hh * ms);
-  mc.setTransform(ms, 0, 0, ms, 0, 0);
-  mc.fillStyle = mc.strokeStyle = '#fff'; mc.lineCap = mc.lineJoin = 'round';
-  mc.beginPath();
-  for (const i of [0, 1, 2, 5, 9, 13, 17]) mc.lineTo(pts[i][0], pts[i][1]);
-  mc.closePath(); mc.fill();
-  mc.lineWidth = palm * 0.22; mc.stroke();
-  for (const f of FINGERS) {
-    mc.lineWidth = palm * (f[0] === 0 ? 0.27 : 0.22);
-    mc.beginPath(); f.forEach((i, j) => j ? mc.lineTo(pts[i][0], pts[i][1]) : mc.moveTo(pts[i][0], pts[i][1])); mc.stroke();
-  }
-  // wrist / forearm going off toward the edge of the frame
-  const wx = pts[0][0] - pts[9][0], wy = pts[0][1] - pts[9][1];
-  mc.lineWidth = palm * 0.62;
-  mc.beginPath(); mc.moveTo(pts[0][0], pts[0][1]); mc.lineTo(pts[0][0] + wx * 3, pts[0][1] + wy * 3); mc.stroke();
-  // the camera frame exactly as it was drawn this frame, kept only inside the mask
+  if (!handLm || !frameReady || now - handAt > 250 || !placed) { prevA = null; maskOk = false; return; }
+  if (maskDirty || !maskOk) { maskDirty = false; refineMask(); }
+  // camera frame exactly as drawn on screen, kept only where the mask says hand
   fxc.globalCompositeOperation = 'source-over';
   fxc.drawImage(frameCv, 0, 0, W, Hh);
   fxc.globalCompositeOperation = 'destination-in';
@@ -685,7 +768,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v10 · scan ${scan ? 'y' : 'n'} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v12 · scan ${scan ? 'y' : 'n'} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
