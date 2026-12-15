@@ -42,11 +42,11 @@ const showErr = e => { const el = $('err'); el.textContent = String(e && e.messa
 const R = 0.25;                 // apple radius
 const L = 0.95;                 // fork length
 const N = 6;                    // forks
-const A0 = 18 * Math.PI / 180;  // rest angle of forks
-const ATT_R = R * 0.55, ATT_Y = -R * 0.35;     // where tines go into the apple
+const A0 = 62 * Math.PI / 180;  // rest angle of forks
+const ATT_R = R * 0.72, ATT_Y = -R * 0.18;     // where tines go into the apple
 const FOOT = ATT_R + L * Math.cos(A0);          // foot radius on the floor
 const Y0 = L * Math.sin(A0) - ATT_Y;            // apple centre height at rest
-const CMAX = Y0 - R * 0.92 - 0.02;              // max press depth (apple almost touches floor)
+const CMAX = 0.12;                              // max press depth
 const G = 22, VMAX = 9.5;
 
 // ---------- state ----------
@@ -205,7 +205,7 @@ function layout() {
   apple.scale.set(1 + 0.16 * k, 1 - 0.14 * k, 1 + 0.16 * k);
   const py = y + ATT_Y, d = FOOT - ATT_R, dy = py - 0.006;
   const chord = Math.hypot(d, dy), a = Math.atan2(dy, d);
-  const b = chord < L ? Math.min(0.16, Math.sqrt(3 * chord * (L - chord) / 8)) : 0;
+  const b = chord < L ? Math.min(0.15, Math.sqrt(3 * chord * (L - chord) / 8)) : 0;
   for (const f of forks) {
     f.yawG.position.set(Math.cos(f.phi) * ATT_R, py, Math.sin(f.phi) * ATT_R);
     f.pivot.rotation.z = -a;
