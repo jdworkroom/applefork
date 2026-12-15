@@ -466,9 +466,9 @@ function release(rg) {
   if (k > 0.2) {
     rg.mode = 'air';
     rg.V = VMAX * k; rg.H = 0;
-    rg.spin = (Math.random() < 0.5 ? -1 : 1) * (2 + 7 * k * Math.random() + 2 * k);
+    rg.spin = (Math.random() < 0.5 ? -1 : 1) * (1 + 3.5 * k * Math.random() + k);
     rg.tiltAxis.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
-    rg.tiltAmp = 0.12 + 0.45 * k * Math.random(); rg.tiltT = 0;
+    rg.tiltAmp = 0.06 + 0.25 * k * Math.random(); rg.tiltT = 0;
     rg.c = 0; rg.cv = 0;
     pop(k);
   }
@@ -774,7 +774,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v13 · scan ${scan ? 'y' : 'n'} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v14 · scan ${scan ? 'y' : 'n'} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
