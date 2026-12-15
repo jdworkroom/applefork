@@ -177,6 +177,103 @@ function paintSkin(v) {
   const bump = new T.CanvasTexture(bc); bump.wrapS = T.RepeatWrapping;
   return { map, bump };
 }
+// Scanned apple: Poly Haven "Food Apple 01" (CC0). Loaded on the phone; if it can't load, the painted apple is used.
+const PH = 'https://dl.polyhaven.org/file/ph-assets/Models/';
+let scan = null;                        // { geos: [BufferGeometry], map, normalMap, roughnessMap }
+async function loadScanApple() {
+  try {
+    const gl = await (await fetch(PH + 'gltf/1k/food_apple_01/food_apple_01_1k.gltf')).json();
+    const bin = await (await fetch(PH + 'gltf/8k/food_apple_01/food_apple_01.bin')).arrayBuffer();
+    const N_OF = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+    const CT = { 5126: Float32Array, 5125: Uint32Array, 5123: Uint16Array, 5121: Uint8Array };
+    const acc = i => {
+      const a = gl.accessors[i], bv = gl.bufferViews[a.bufferView], n = N_OF[a.type], C = CT[a.componentType];
+      const off = (bv.byteOffset || 0) + (a.byteOffset || 0), es = C.BYTES_PER_ELEMENT;
+      if (!bv.byteStride || bv.byteStride === n * es) return new C(bin.slice(off, off + a.count * n * es));
+      const out = new C(a.count * n), dv = new DataView(bin);
+      for (let k = 0; k < a.count; k++) for (let j = 0; j < n; j++) {
+        const o = off + k * bv.byteStride + j * es;
+        out[k * n + j] = C === Float32Array ? dv.getFloat32(o, true) : C === Uint16Array ? dv.getUint16(o, true) : C === Uint32Array ? dv.getUint32(o, true) : dv.getUint8(o);
+      }
+      return out;
+    };
+    const geos = [];
+    const visit = (ni, parent) => {
+      const nd = gl.nodes[ni], m = new T.Matrix4();
+      if (nd.matrix) m.fromArray(nd.matrix);
+      else m.compose(new T.Vector3(...(nd.translation || [0, 0, 0])), new T.Quaternion(...(nd.rotation || [0, 0, 0, 1])), new T.Vector3(...(nd.scale || [1, 1, 1])));
+      m.premultiply(parent);
+      if (nd.mesh !== undefined) for (const pr of gl.meshes[nd.mesh].primitives) {
+        const g = new T.BufferGeometry();
+        g.setAttribute('position', new T.BufferAttribute(acc(pr.attributes.POSITION), 3));
+        if (pr.attributes.NORMAL !== undefined) g.setAttribute('normal', new T.BufferAttribute(acc(pr.attributes.NORMAL), 3));
+        if (pr.attributes.TEXCOORD_0 !== undefined) g.setAttribute('uv', new T.BufferAttribute(acc(pr.attributes.TEXCOORD_0), 2));
+        if (pr.indices !== undefined) g.setIndex(new T.BufferAttribute(acc(pr.indices), 1));
+        g.applyMatrix4(m);
+        if (!g.attributes.normal) g.computeVertexNormals();
+        geos.push(g);
+      }
+      for (const c of nd.children || []) visit(c, m);
+    };
+    for (const ni of gl.scenes[gl.scene || 0].nodes) visit(ni, new T.Matrix4());
+    // centre on the apple body and scale it to our apple size (width sets the scale; the stem only adds height)
+    const box = new T.Box3(); for (const g of geos) { g.computeBoundingBox(); box.union(g.boundingBox); }
+    const size = box.getSize(new T.Vector3()), ctr = box.getCenter(new T.Vector3());
+    const s = (2 * R) / Math.max(size.x, size.z);
+    const bodyMidY = box.min.y + Math.max(size.x, size.z) * 0.5;
+    for (const g of geos) { g.translate(-ctr.x, -bodyMidY, -ctr.z); g.scale(s, s, s); }
+    const tl = new T.TextureLoader(); tl.setCrossOrigin('anonymous');
+    const tex = (u, srgb) => new Promise((res, rej) => tl.load(PH + u, t => { t.flipY = false; if (srgb) t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; res(t); }, undefined, rej));
+    const [map, normalMap, roughnessMap] = await Promise.all([
+      tex('jpg/1k/food_apple_01/food_apple_01_diff_1k.jpg', true),
+      tex('jpg/1k/food_apple_01/food_apple_01_nor_gl_1k.jpg'),
+      tex('jpg/1k/food_apple_01/food_apple_01_rough_1k.jpg'),
+    ]);
+    scan = { geos, map, normalMap, roughnessMap };
+  } catch (e) { console.warn('scanned apple unavailable, using painted apple', e); }
+}
+// tint for each variety: rotate the scanned red skin's hue, keep the original red on one side for a blush
+const SCAN_TINT = {
+  red:    { hue: 0.0,  bright: 1.0,  blush: 1.0 },
+  gala:   { hue: 0.11, bright: 1.35, blush: 0.5 },
+  green:  { hue: 0.27, bright: 1.3,  blush: 0.0 },
+  golden: { hue: 0.145, bright: 1.8, blush: 0.08 },
+};
+function scanMaterial(v) {
+  const t = SCAN_TINT[v.name];
+  const mat = new T.MeshPhysicalMaterial({
+    map: scan.map, normalMap: scan.normalMap, roughnessMap: scan.roughnessMap, roughness: 1,
+    clearcoat: 0.35, clearcoatRoughness: 0.35, sheen: 0.2, sheenRoughness: 0.6,
+  });
+  const dir = new T.Vector3(Math.random() - 0.5, rand(-0.2, 0.4), Math.random() - 0.5).normalize();
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uHue = { value: -t.hue * Math.PI * 2 + rand(-0.06, 0.06) };
+    sh.uniforms.uBright = { value: t.bright * rand(0.94, 1.06) };
+    sh.uniforms.uBlush = { value: t.blush };
+    sh.uniforms.uSide = { value: dir };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOP = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vOP; uniform float uHue, uBright, uBlush; uniform vec3 uSide;
+vec3 hueRot(vec3 c, float a) {
+  const mat3 toY = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312);
+  const mat3 toR = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703);
+  vec3 y = toY * c; float ca = cos(a), sa = sin(a);
+  y.yz = vec2(y.y * ca - y.z * sa, y.y * sa + y.z * ca);
+  return max(toR * y, 0.0);
+}`).replace('#include <map_fragment>', `#include <map_fragment>
+{
+  vec3 c0 = diffuseColor.rgb;
+  vec3 tinted = hueRot(c0, uHue) * uBright;
+  float side = smoothstep(-0.7, 0.7, dot(normalize(vOP + 1e-5), uSide));
+  float keep = clamp(uBlush * 1.6 * side - (1.0 - uBlush) * 0.4, 0.0, 1.0);
+  if (uBlush >= 0.999) keep = 1.0;
+  diffuseColor.rgb = mix(tinted, c0, keep);
+}`);
+  };
+  mat.customProgramCacheKey = () => 'scan-apple';
+  return mat;
+}
 const APPLE_PROFILE = [[0,-0.86],[0.25,-0.93],[0.6,-0.86],[0.88,-0.55],[1,-0.08],[0.98,0.35],[0.88,0.68],[0.66,0.88],[0.38,0.86],[0.14,0.7],[0,0.62]];
 let appleGeo = null;
 function makeApple() {
@@ -186,6 +283,16 @@ function makeApple() {
     appleGeo.computeVertexNormals();
   }
   const v = VARIETIES[(Math.random() * VARIETIES.length) | 0];
+  if (scan) {
+    const g = new T.Group(), mat = scanMaterial(v);
+    const body = new T.Group();
+    for (const geo of scan.geos) { const m = new T.Mesh(geo, mat); m.castShadow = true; body.add(m); }
+    body.rotation.y = rand(0, Math.PI * 2);
+    body.scale.setScalar(rand(0.94, 1.06));
+    body.userData.mat = mat;
+    g.add(body);
+    return { g, body };
+  }
   const { map, bump } = paintSkin(v);
   const g = new T.Group();
   const body = new T.Mesh(appleGeo, new T.MeshPhysicalMaterial({
@@ -219,7 +326,12 @@ function loadForkGeo() {
   geo.userData.o = Float32Array.from(geo.attributes.position.array);
   return geo;
 }
-const forkMat = new T.MeshPhysicalMaterial({ color: 0xf6f6f2, roughness: 0.3, clearcoat: 0.35, clearcoatRoughness: 0.4 });
+const FORK_MATS = [
+  new T.MeshPhysicalMaterial({ color: 0xf6f6f2, roughness: 0.3, clearcoat: 0.35, clearcoatRoughness: 0.4 }),               // white
+  new T.MeshPhysicalMaterial({ color: 0x141414, roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.3 }),               // black
+  new T.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.06, clearcoat: 1, clearcoatRoughness: 0.05,                    // clear
+    transparent: true, opacity: 0.3, depthWrite: false, specularIntensity: 1 }),
+];
 function bendFork(rg, b) {
   const key = b.toFixed(4);
   if (key === rg.lastBend) return;
@@ -251,6 +363,7 @@ function addApple(p) {
   if (rigs.length >= MAX_APPLES) removeApple(rigs[0]);
   const { g: apple, body } = makeApple();
   const geo = forkGeo.clone(); geo.userData.o = forkGeo.userData.o;
+  const fmat = FORK_MATS[(Math.random() * FORK_MATS.length) | 0];
   const rg = {
     g: new T.Group(), apple, body, geo, forks: [], lastBend: '',
     mode: 'ground', H: 0, V: 0, c: 0, cv: 0, cTarget: 0, press: null,
@@ -259,7 +372,7 @@ function addApple(p) {
   rg.g.add(apple);
   for (let i = 0; i < N; i++) {
     const pivot = new T.Group(), yawG = new T.Group(); yawG.add(pivot);
-    const m = new T.Mesh(geo, forkMat); m.castShadow = true; pivot.add(m);
+    const m = new T.Mesh(geo, fmat); m.castShadow = true; m.renderOrder = fmat.transparent ? 2 : 0; pivot.add(m);
     const phi = i / N * Math.PI * 2 + rand(-0.12, 0.12);
     yawG.rotation.y = -phi;
     rg.g.add(yawG); rg.forks.push({ yawG, pivot, phi });
@@ -272,7 +385,8 @@ function addApple(p) {
 function removeApple(rg) {
   scene.remove(rg.g);
   rg.geo.dispose();
-  rg.body.material.map.dispose(); rg.body.material.bumpMap.dispose(); rg.body.material.dispose();
+  if (rg.body.userData.mat) rg.body.userData.mat.dispose();
+  else { rg.body.material.map.dispose(); rg.body.material.bumpMap.dispose(); rg.body.material.dispose(); }
   if (handRig === rg) handRig = null;
   rigs.splice(rigs.indexOf(rg), 1);
 }
@@ -309,7 +423,7 @@ function hitApple(px, py) {
   let best = null, bd = Infinity;
   for (const rg of rigs) {
     const objs = [rg.body]; for (const f of rg.forks) objs.push(...f.pivot.children);
-    const hit = ray.intersectObjects(objs, false)[0];
+    const hit = ray.intersectObjects(objs, true)[0];
     if (hit && hit.distance < bd) { bd = hit.distance; best = rg; }
   }
   return best;
@@ -546,7 +660,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v7 · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v8 · scan ${scan ? 'y' : 'n'} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
@@ -581,6 +695,7 @@ $('go').addEventListener('click', () => {
     ]);
     XR8.run({ canvas, allowedDevices: XR8.XrConfig.device().ANY, cameraConfig: { direction: XR8.XrConfig.camera().BACK } });
     initHands();
+    loadScanApple();
   }).catch(e => { btn.classList.remove('busy'); showErr(e); });
 });
 }
