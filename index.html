@@ -379,6 +379,7 @@ function buildScene() {
 // A rig is one thing that jumps: either a single apple on its forks, or a stack of three
 // (two apples on the floor, a third on top held by two forks whose ends are stuck into the lower two).
 const STACK_GAP = 1.5;                  // distance between the two lower apples of a stack
+const STACK_SPREAD = 0.22;              // how far each lower apple slides out when the stack is pressed fully
 const EMBED = 0.12;                     // how far into the lower apple the top fork's handle goes (in and up)
 const TOP_DX = STACK_GAP / 2 - EMBED - ATT_R;
 const TOP_DY = Math.sqrt(L * L - TOP_DX * TOP_DX);
@@ -475,14 +476,20 @@ function layout(rg) {
     }
     bendFork(u, 0.025 * k);                          // a hint of flex while pressed
   }
-  if (rg.top) {                                      // rides on the two lower apples, rigidly
-    const t = rg.top, ty = y + TOP_RISE;
+  if (rg.top) {
+    // pressing pushes the two lower apples apart; the top forks keep their length, so they
+    // open out and the top apple drops between them
+    const half = STACK_GAP / 2 + STACK_SPREAD * k;
+    rg.units[0].g.position.x = -half; rg.units[1].g.position.x = half;
+    const dx = half - EMBED - ATT_R, dyt = Math.sqrt(Math.max(0.01, L * L - dx * dx));
+    const t = rg.top, ty = y + EMBED + dyt - ATT_Y;
     t.apple.position.y = ty;
+    t.apple.scale.set(1 + 0.08 * k, 1 - 0.07 * k, 1 + 0.08 * k);
     for (const f of t.forks) {
       f.yawG.position.set(Math.cos(f.phi) * ATT_R, ty + ATT_Y, Math.sin(f.phi) * ATT_R);
-      f.pivot.rotation.z = -Math.atan2(TOP_DY, TOP_DX);
+      f.pivot.rotation.z = -Math.atan2(dyt, dx);
     }
-    bendFork(t, 0);
+    bendFork(t, 0.02 * k);
   }
 }
 
@@ -852,7 +859,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v18 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v19 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
