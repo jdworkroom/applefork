@@ -439,7 +439,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v5 · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
