@@ -694,6 +694,12 @@ $('reset').addEventListener('click', () => {
   while (rigs.length) removeApple(rigs[0]);
   touchRig = null; handRig = null; placed = false; setDel(false);
   if (reticle) reticle.visible = true;
+  // also restart floor tracking: it re-finds the floor and its scale from where the phone is now
+  if (window.XR8 && camera) {
+    camera.position.set(0, 3, 0); camera.quaternion.identity();
+    XR8.XrController.updateCameraProjectionMatrix({ origin: camera.position, facing: camera.quaternion });
+    XR8.XrController.recenter();
+  }
 });
 function onDown(e) {
   if (!scene || e.target.closest('#ui')) return;
@@ -768,7 +774,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v12 · scan ${scan ? 'y' : 'n'} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v13 · scan ${scan ? 'y' : 'n'} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
