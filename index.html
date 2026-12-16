@@ -20,7 +20,8 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none
 #ui button{width:56px;height:56px;border-radius:50%;border:0;background:rgba(20,20,20,.55);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:grid;place-items:center;-webkit-tap-highlight-color:transparent}
 #ui button:active{transform:scale(.92)}
 #ui button svg{width:26px;height:26px}
-#ui #del.armed{background:#c8102e}
+#ui #del.armed,#ui #add.held{background:#c8102e}
+#ui button{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #err{position:fixed;left:12px;right:12px;bottom:max(16px,env(safe-area-inset-bottom));color:#fff;background:rgba(160,0,20,.85);font:13px/1.4 system-ui,sans-serif;padding:10px 12px;border-radius:10px;display:none;z-index:6}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -37,6 +38,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none
   </button>
 </div>
 <div id="ui">
+  <button id="add" aria-label="Add apple"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7c-2-2-7-1.5-7 4 0 5 3.5 9 7 7.5 3.5 1.5 7-2.5 7-7.5 0-5.5-5-6-7-4z"/><path d="M12 7c0-2 1-3.5 2.5-4"/><path d="M12 11v5M9.5 13.5h5"/></svg></button>
   <button id="del" aria-label="Delete"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
   <button id="reset" aria-label="Reset"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/></svg></button>
 </div>
@@ -372,7 +374,7 @@ function buildScene() {
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
   scene.add(ground);
   reticle = new T.Mesh(new T.RingGeometry(0.2, 0.24, 48).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 }));
-  reticle.position.y = 0.003;
+  reticle.position.y = 0.003; reticle.visible = addHeld;
   scene.add(reticle);
   forkGeo = loadForkGeo();
 }
@@ -772,13 +774,19 @@ function stepAll(dt) {
 function layoutAll() { for (const rg of rigs) layout(rg); }
 
 // ---------- input ----------
-let touchRig = null, delMode = false;
+let touchRig = null, delMode = false, addHeld = false;
+// apples are only added while the + button is held: hold it, then tap the floor with another finger
+const addBtn = $('add');
+const setAdd = on => { addHeld = on; addBtn.classList.toggle('held', on); if (reticle) reticle.visible = on; if (on) setDel(false); };
+addBtn.addEventListener('pointerdown', e => { e.preventDefault(); try { addBtn.setPointerCapture(e.pointerId); } catch {} setAdd(true); });
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) addBtn.addEventListener(ev, () => setAdd(false));
+addBtn.addEventListener('contextmenu', e => e.preventDefault());
 function setDel(on) { delMode = on; $('del').classList.toggle('armed', on); }
 $('del').addEventListener('click', () => setDel(!delMode));
 $('reset').addEventListener('click', () => {
   while (rigs.length) removeApple(rigs[0]);
   touchRig = null; handRig = null; placed = false; setDel(false);
-  if (reticle) reticle.visible = true;
+  if (reticle) reticle.visible = addHeld;
   // also restart floor tracking: it re-finds the floor and its scale from where the phone is now
   if (window.XR8 && camera) {
     camera.position.set(0, 3, 0); camera.quaternion.identity();
@@ -789,19 +797,17 @@ $('reset').addEventListener('click', () => {
 function onDown(e) {
   if (!scene || e.target.closest('#ui')) return;
   const x = e.clientX, y = e.clientY;
-  if (!placed) {
-    const p = hitGround(x, y) || reticle.position;
-    addApple(p); reticle.visible = false; placed = true;
+  if (addHeld) {
+    const p = hitGround(x, y);
+    if (p) { addApple(p); placed = true; }
     return;
   }
   const rg = hitApple(x, y);
   if (delMode) {
-    if (rg) { removeApple(rg); if (!rigs.length) { placed = false; reticle.visible = true; setDel(false); } }
+    if (rg) { removeApple(rg); if (!rigs.length) { placed = false; setDel(false); } }
     return;
   }
-  if (rg) { if (beginPress(rg, 'touch')) touchRig = rg; return; }
-  const p = hitGround(x, y);
-  if (p) addApple(p);
+  if (rg && beginPress(rg, 'touch')) touchRig = rg;
 }
 function onUp() { if (touchRig) { release(touchRig); touchRig = null; } }
 window.addEventListener('pointerdown', onDown);
@@ -850,7 +856,7 @@ const appModule = {
     if (!scene) return;
     const now = performance.now();
     const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
-    if (!placed) {
+    if (addHeld) {
       const r = canvas.getBoundingClientRect();
       const p = hitGround(r.left + r.width / 2, r.top + r.height * 0.62);
       if (p) reticle.position.set(p.x, 0.003, p.z);
@@ -859,7 +865,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v19 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v20 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
