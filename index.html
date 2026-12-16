@@ -105,9 +105,7 @@ function thud(k) {
 const rand = (a, b) => a + Math.random() * (b - a);
 const VARIETIES = [
   { name: 'red',    ground: [214, 190, 80],  blush: [[150, 14, 34], [120, 8, 26], [178, 30, 40]], cover: 0.95, dots: 'rgba(245,225,170,', stem: 0x5a3a1e },
-  { name: 'gala',   ground: [240, 196, 60],  blush: [[214, 64, 40], [196, 40, 34], [230, 100, 50]], cover: 0.55, dots: 'rgba(250,236,180,', stem: 0x6a4524 },
-  { name: 'green',  ground: [128, 170, 76],  blush: [[146, 178, 86], [112, 156, 64], [164, 186, 98]], cover: 0.15, dots: 'rgba(232,246,200,', stem: 0x4f3a1c },
-  { name: 'golden', ground: [246, 214, 92],  blush: [[236, 170, 72], [226, 150, 64], [240, 190, 84]], cover: 0.18,  dots: 'rgba(250,240,200,', stem: 0x6b4a26 },
+  { name: 'green',  ground: [152, 194, 86],  blush: [[168, 202, 96], [136, 180, 74], [184, 210, 108]], cover: 0.15, dots: 'rgba(232,246,200,', stem: 0x4f3a1c },
 ];
 function paintSkin(v) {
   const W = 1024, Hc = 512;
@@ -255,7 +253,7 @@ async function loadScanApple() {
 const SCAN_TINT = {
   red:    { hue: 0.0,  bright: 1.0,  blush: 1.0,  sat: 1.0 },
   gala:   { hue: 0.11, bright: 1.35, blush: 0.5,  sat: 1.0 },
-  green:  { hue: 0.25, bright: 1.05, blush: 0.0,  sat: 0.55 },
+  green:  { hue: 0.21, bright: 1.55, blush: 0.0,  sat: 0.62 },
   golden: { hue: 0.145, bright: 1.8, blush: 0.08, sat: 0.85 },
 };
 function scanMaterial(v) {
@@ -471,7 +469,6 @@ function layout(rg) {
   const a = Math.asin(Math.min(1, dy / L));          // legs keep their length and splay outward
   for (const u of rg.units) {
     u.apple.position.y = y;
-    u.apple.scale.set(1 + 0.16 * k, 1 - 0.14 * k, 1 + 0.16 * k);
     for (const f of u.forks) {
       f.yawG.position.set(Math.cos(f.phi) * ATT_R, py, Math.sin(f.phi) * ATT_R);
       f.pivot.rotation.z = -a;
@@ -486,7 +483,6 @@ function layout(rg) {
     const dx = half - EMBED - ATT_R, dyt = Math.sqrt(Math.max(0.01, L * L - dx * dx));
     const t = rg.top, ty = y + EMBED + dyt - ATT_Y;
     t.apple.position.y = ty;
-    t.apple.scale.set(1 + 0.08 * k, 1 - 0.07 * k, 1 + 0.08 * k);
     for (const f of t.forks) {
       f.yawG.position.set(Math.cos(f.phi) * ATT_R, ty + ATT_Y, Math.sin(f.phi) * ATT_R);
       f.pivot.rotation.z = -Math.atan2(dyt, dx);
@@ -863,7 +859,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v21 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v22 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
