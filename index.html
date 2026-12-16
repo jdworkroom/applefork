@@ -488,6 +488,24 @@ function upgradeApples() {           // swap painted apples for the scanned one 
     layout(rg);
   }
 }
+// delete from the top down: take the top apple off a stack, the apples below become single apples again
+function removeTop(rg) {
+  disposeUnit(rg.top);
+  scene.remove(rg.g);
+  rigs.splice(rigs.indexOf(rg), 1);
+  if (handRig === rg) handRig = null;
+  if (touchRig === rg) touchRig = null;
+  rg.g.updateMatrixWorld(true);
+  const wp = new T.Vector3();
+  for (const u of rg.units) {
+    u.g.getWorldPosition(wp);
+    const yaw = rg.yaw + u.g.rotation.y;
+    rg.g.remove(u.g);
+    u.g.position.set(0, 0, 0); u.g.rotation.set(0, 0, 0); delete u.theta; u.lastBend = '';
+    setLegs(u, legPhis());
+    newRig([u], null, wp.setY(0).clone(), yaw);
+  }
+}
 function removeApple(rg) {
   scene.remove(rg.g);
   for (const u of allUnits(rg)) disposeUnit(u);
@@ -831,7 +849,7 @@ function onDown(e) {
   }
   const rg = hitApple(x, y);
   if (delMode) {
-    if (rg) { removeApple(rg); if (!rigs.length) { placed = false; setDel(false); } }
+    if (rg) { if (rg.top) removeTop(rg); else removeApple(rg); if (!rigs.length) { placed = false; setDel(false); } }
     return;
   }
   if (rg && beginPress(rg, 'touch')) touchRig = rg;
@@ -892,7 +910,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v24 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v25 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
