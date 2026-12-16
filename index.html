@@ -388,7 +388,8 @@ const TOP_RISE = EMBED + TOP_DY - ATT_Y;       // top apple centre above the low
 function makeUnit(phis, fmat, v) {
   const { g: apple, body, v: vv, scanned } = makeApple(v);
   const geo = forkGeo.clone(); geo.userData.o = forkGeo.userData.o;
-  const u = { g: new T.Group(), apple, body, v: vv, scanned, geo, forks: [], lastBend: '' };
+  const u = { g: new T.Group(), apple, body, v: vv, scanned, geo, forks: [], lastBend: '',
+    level: 1, supports: [], p0: new T.Vector3(), pos: new T.Vector3(), ay: 0 };
   u.g.add(apple);
   for (const phi of phis) {
     const pivot = new T.Group(), yawG = new T.Group(); yawG.add(pivot);
@@ -411,65 +412,89 @@ function setLegs(u, phis) {             // replace a unit's legs, keeping its fo
 }
 const legPhis = () => Array.from({ length: N }, (_, i) => i / N * Math.PI * 2 + rand(-0.12, 0.12));
 const randMat = () => FORK_MATS[(Math.random() * FORK_MATS.length) | 0];
-function newRig(units, top, pos, yaw) {
+// A rig is one thing that jumps. Its apples ("nodes") form a small tree: level-1 apples stand on
+// the floor on their own forks; a higher apple has one fork per apple it rests on, the fork's
+// handle stuck into that apple. Levels go up to 3.
+const MAX_LEVEL = 3, MAX_NODES = 16;
+function newRig(nodes, pos, yaw) {
   const rg = {
-    g: new T.Group(), units, top,
+    g: new T.Group(), nodes, root: nodes.reduce((m, n) => n.level > m.level ? n : m, nodes[0]),
     mode: 'ground', H: 0, V: 0, c: 0, cv: 0, cTarget: 0, press: null,
     yaw, spin: 0, tilt: 0, tiltAmp: 0, tiltT: 0, tiltAxis: new T.Vector3(1, 0, 0),
   };
-  for (const u of units) rg.g.add(u.g);
-  if (top) rg.g.add(top.g);
+  for (const n of nodes) { rg.g.add(n.g); n.lastBend = ''; }
   rg.g.position.copy(pos);
+  rg.g.quaternion.setFromAxisAngle(new T.Vector3(0, 1, 0), yaw);
   scene.add(rg.g); rigs.push(rg);
   layout(rg);
   return rg;
 }
-const allUnits = rg => rg.top ? [...rg.units, rg.top] : rg.units;
+const allUnits = rg => rg.nodes;
+const rootWorld = r => { r.g.updateMatrixWorld(true); return r.g.localToWorld(r.root.pos.clone()).setY(0); };
+const SQUARE = [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4];
+function detach(r) {
+  scene.remove(r.g); rigs.splice(rigs.indexOf(r), 1);
+  if (handRig === r) handRig = null;
+  if (touchRig === r) touchRig = null;
+  for (const n of r.nodes) r.g.remove(n.g);
+}
 
-// Tap between free apples to join them: in the middle of four -> a 4+1 pyramid (top has 4 forks),
-// between two -> a 2+1 bridge (top has 2 forks). Anywhere else -> a single apple.
-function findGroup(here, free) {
-  const byDist = [...free].sort((a, b) => a.g.position.distanceTo(here) - b.g.position.distanceTo(here));
-  if (byDist.length >= 4) {
-    const four = byDist.slice(0, 4);
-    const c = four.reduce((s, r) => s.add(r.g.position), new T.Vector3()).multiplyScalar(0.25).setY(0);
-    if (c.distanceTo(here) < 1.0 && four.every(r => r.g.position.distanceTo(here) < 2.8)) return { bases: four, center: c };
+// Tap between standing pieces to join them with a new apple on top:
+//   middle of four single apples -> 4+1 pyramid;  between two pieces of the same height -> a bridge.
+function findGroup(here, cands) {
+  const w = new Map(cands.map(r => [r, rootWorld(r)]));
+  const byDist = [...cands].sort((a, b) => w.get(a).distanceTo(here) - w.get(b).distanceTo(here));
+  const singles = byDist.filter(r => r.root.level === 1);
+  if (singles.length >= 4) {
+    const four = singles.slice(0, 4);
+    const c = four.reduce((s, r) => s.add(w.get(r)), new T.Vector3()).multiplyScalar(0.25);
+    if (c.distanceTo(here) < 1.0 && four.every(r => w.get(r).distanceTo(here) < 2.8)) return { parts: four, center: c, w };
   }
   let best = null, bd = Infinity;
   for (let i = 0; i < byDist.length; i++) for (let j = i + 1; j < byDist.length; j++) {
     const a = byDist[i], b = byDist[j];
-    if (a.g.position.distanceTo(b.g.position) > 3.2) continue;
-    const m = a.g.position.clone().add(b.g.position).multiplyScalar(0.5).setY(0);
+    if (a.root.level !== b.root.level) continue;
+    if (w.get(a).distanceTo(w.get(b)) > (a.root.level === 1 ? 3.2 : 4.5)) continue;
+    const m = w.get(a).clone().add(w.get(b)).multiplyScalar(0.5);
     const d = m.distanceTo(here);
-    if (d < 0.9 && d < bd) { bd = d; best = { bases: [a, b], center: m }; }
+    if (d < 0.9 && d < bd) { bd = d; best = { parts: [a, b], center: m, w }; }
   }
   return best;
 }
 function addApple(p) {
   if (rigs.length >= MAX_APPLES) removeApple(rigs[0]);
+  while (rigs.reduce((s, r) => s + r.nodes.length, 0) >= MAX_NODES) removeApple(rigs[0]);
   const here = new T.Vector3(p.x, 0, p.z);
-  const free = rigs.filter(r => r.mode === 'ground' && !r.top && !r.press);
-  const grp = findGroup(here, free);
+  const cands = rigs.filter(r => r.mode === 'ground' && !r.press && r.root.level < MAX_LEVEL);
+  const grp = findGroup(here, cands);
   if (grp) {
-    const { bases, center } = grp, n = bases.length;
-    // order the lower apples around the centre and give each a slot: 2 -> opposite ends, 4 -> square corners
-    const ang = r => Math.atan2(r.g.position.z - center.z, r.g.position.x - center.x);
-    bases.sort((x, y) => ang(x) - ang(y));
-    const slots = n === 2 ? [Math.PI, 0] : [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4];
-    const yaw = slots[0] - ang(bases[0]);         // world angle = local slot angle - yaw
-    const units = bases.map((r, i) => {
-      const u = r.units[0];
-      scene.remove(r.g); r.g.remove(u.g); rigs.splice(rigs.indexOf(r), 1);
-      if (handRig === r) handRig = null;
-      if (touchRig === r) touchRig = null;
-      u.theta = slots[i]; u.g.rotation.y = r.yaw - yaw; u.lastBend = '';
-      if (n === 4) setLegs(u, [0, 1, 2, 3].map(j => j * Math.PI / 2 + Math.PI / 4 + rand(-0.1, 0.1)));   // pyramid feet: 4 forks each
-      return u;
+    const { parts, center, w } = grp, n = parts.length, lvl = parts[0].root.level;
+    const ang = r => Math.atan2(w.get(r).z - center.z, w.get(r).x - center.x);
+    parts.sort((x, y) => ang(x) - ang(y));
+    const slots = n === 2 ? [Math.PI, 0] : SQUARE;
+    const yaw = slots[0] - ang(parts[0]);        // world angle = local angle - yaw
+    const nodes = [], supports = [];
+    parts.forEach((r, i) => {
+      const slot = new T.Vector3(Math.cos(slots[i]) * STACK_GAP / 2, 0, Math.sin(slots[i]) * STACK_GAP / 2);
+      detach(r);
+      const bases = r.nodes.filter(x => x.level === 1);
+      // lay each piece out again in the new frame: a single apple sits on its slot; a stack is
+      // turned so its own feet run across the new bridge, centred on its slot
+      const offs = bases.length === 1 ? [new T.Vector3()]
+        : bases.length === 2 ? [new T.Vector3(0, 0, -STACK_GAP / 2), new T.Vector3(0, 0, STACK_GAP / 2)]
+        : SQUARE.map(t => new T.Vector3(Math.cos(t) * STACK_GAP / 2, 0, Math.sin(t) * STACK_GAP / 2));
+      bases.forEach((bn, j) => {
+        bn.p0.copy(slot).add(offs[j]);
+        bn.g.rotation.y += r.yaw - yaw;
+        if (n === 4 && lvl === 1) setLegs(bn, [0, 1, 2, 3].map(q => q * Math.PI / 2 + Math.PI / 4 + rand(-0.1, 0.1)));
+      });
+      nodes.push(...r.nodes); supports.push(r.root);
     });
-    const top = makeUnit(slots, randMat());       // one fork toward each lower apple
-    return newRig(units, top, center, yaw);
+    const top = makeUnit(slots, randMat());       // one fork toward each piece below
+    top.level = lvl + 1; top.supports = supports;
+    return newRig([...nodes, top], center, yaw);
   }
-  return newRig([makeUnit(legPhis(), randMat())], null, here, rand(0, Math.PI * 2));
+  return newRig([makeUnit(legPhis(), randMat())], here, rand(0, Math.PI * 2));
 }
 function disposeUnit(u) {
   u.geo.dispose();
@@ -488,22 +513,24 @@ function upgradeApples() {           // swap painted apples for the scanned one 
     layout(rg);
   }
 }
-// delete from the top down: take the top apple off a stack, the apples below become single apples again
+// delete from the top down: take the top apple off; each piece it rested on stands on its own again
+function subtree(n, out = []) { out.push(n); for (const s of n.supports) if (!out.includes(s)) subtree(s, out); return out; }
+function restXZ(n) {
+  const b = subtree(n).filter(x => x.level === 1);
+  return b.reduce((s, x) => s.add(x.p0), new T.Vector3()).multiplyScalar(1 / b.length);
+}
 function removeTop(rg) {
-  disposeUnit(rg.top);
-  scene.remove(rg.g);
-  rigs.splice(rigs.indexOf(rg), 1);
-  if (handRig === rg) handRig = null;
-  if (touchRig === rg) touchRig = null;
+  const top = rg.root;
+  rg.c = 0; layout(rg);
   rg.g.updateMatrixWorld(true);
-  const wp = new T.Vector3();
-  for (const u of rg.units) {
-    u.g.getWorldPosition(wp);
-    const yaw = rg.yaw + u.g.rotation.y;
-    rg.g.remove(u.g);
-    u.g.position.set(0, 0, 0); u.g.rotation.set(0, 0, 0); delete u.theta; u.lastBend = '';
-    setLegs(u, legPhis());
-    newRig([u], null, wp.setY(0).clone(), yaw);
+  const pieces = top.supports.map(s => ({ s, nodes: subtree(s), at: rg.g.localToWorld(restXZ(s)).setY(0) }));
+  detach(rg);
+  disposeUnit(top);
+  for (const { s, nodes, at } of pieces) {
+    const c = restXZ(s);
+    for (const x of nodes) if (x.level === 1) x.p0.sub(c);
+    if (s.level === 1 && s.forks.length !== N) setLegs(s, legPhis());   // a lone apple gets its 6 legs back
+    newRig(nodes, at, rg.yaw);
   }
 }
 function removeApple(rg) {
@@ -513,12 +540,20 @@ function removeApple(rg) {
   if (touchRig === rg) touchRig = null;
   rigs.splice(rigs.indexOf(rg), 1);
 }
+const _ctr = new T.Vector3(), _d = new T.Vector3();
 function layout(rg) {
   const y = Y0 - rg.c;
   const k = Math.max(0, rg.c) / CMAX;
   const py = y + ATT_Y, dy = Math.max(0.02, py - 0.006);
   const a = Math.asin(Math.min(1, dy / L));          // legs keep their length and splay outward
-  for (const u of rg.units) {
+  const bases = rg.nodes.filter(n => n.level === 1);
+  _ctr.set(0, 0, 0); for (const b of bases) _ctr.add(b.p0); _ctr.multiplyScalar(1 / bases.length);
+  for (const u of bases) {
+    // pressing pushes the floor apples outward; the forks above keep their length, open out and drop
+    u.pos.copy(u.p0);
+    if (bases.length > 1) { _d.copy(u.p0).sub(_ctr).setY(0); if (_d.lengthSq() > 1e-6) u.pos.addScaledVector(_d.normalize(), STACK_SPREAD * k); }
+    u.ay = y;
+    u.g.position.set(u.pos.x, 0, u.pos.z);
     u.apple.position.y = y;
     for (const f of u.forks) {
       f.yawG.position.set(Math.cos(f.phi) * ATT_R, py, Math.sin(f.phi) * ATT_R);
@@ -526,19 +561,25 @@ function layout(rg) {
     }
     bendFork(u, 0.025 * k);                          // a hint of flex while pressed
   }
-  if (rg.top) {
-    // pressing pushes the two lower apples apart; the top forks keep their length, so they
-    // open out and the top apple drops between them
-    const half = STACK_GAP / 2 + STACK_SPREAD * k;
-    for (const u of rg.units) u.g.position.set(Math.cos(u.theta) * half, 0, Math.sin(u.theta) * half);
-    const dx = half - EMBED - ATT_R, dyt = Math.sqrt(Math.max(0.01, L * L - dx * dx));
-    const t = rg.top, ty = y + EMBED + dyt - ATT_Y;
-    t.apple.position.y = ty;
-    for (const f of t.forks) {
-      f.yawG.position.set(Math.cos(f.phi) * ATT_R, ty + ATT_Y, Math.sin(f.phi) * ATT_R);
-      f.pivot.rotation.z = -Math.atan2(dyt, dx);
+  const uppers = rg.nodes.filter(n => n.level > 1).sort((p, q) => p.level - q.level);
+  for (const n of uppers) {
+    n.pos.set(0, 0, 0); for (const s of n.supports) n.pos.add(s.pos); n.pos.multiplyScalar(1 / n.supports.length).setY(0);
+    let sy = 0;
+    for (const s of n.supports) {
+      const dx = Math.hypot(s.pos.x - n.pos.x, s.pos.z - n.pos.z) - EMBED - ATT_R;
+      sy += s.ay + EMBED + Math.sqrt(Math.max(0.01, L * L - dx * dx)) - ATT_Y;
     }
-    bendFork(t, 0.02 * k);
+    n.ay = sy / n.supports.length;
+    n.g.position.set(n.pos.x, 0, n.pos.z); n.g.rotation.y = 0;
+    n.apple.position.y = n.ay;
+    n.supports.forEach((s, i) => {
+      const f = n.forks[i], hx = s.pos.x - n.pos.x, hz = s.pos.z - n.pos.z;
+      const phi = Math.atan2(hz, hx), dx = Math.hypot(hx, hz) - EMBED - ATT_R;
+      f.phi = phi; f.yawG.rotation.y = -phi;
+      f.yawG.position.set(Math.cos(phi) * ATT_R, n.ay + ATT_Y, Math.sin(phi) * ATT_R);
+      f.pivot.rotation.z = -Math.atan2(n.ay + ATT_Y - (s.ay + EMBED), dx);
+    });
+    bendFork(n, 0.02 * k);
   }
 }
 
@@ -598,8 +639,9 @@ function release(rg) {
   const k = Math.min(1, Math.max(0, rg.c) / CMAX);
   if (k > 0.2) {
     rg.mode = 'air';
-    const heavy = rg.top ? (rg.units.length > 2 ? 0.3 : 0.45) : 1;   // stacks turn less
-    rg.V = VMAX * k * (rg.top ? (rg.units.length > 2 ? 0.75 : 0.85) : 1);
+    const nn = rg.nodes.length;                    // bigger structures jump lower and turn less
+    const heavy = nn === 1 ? 1 : Math.max(0.15, 0.5 - 0.04 * nn);
+    rg.V = VMAX * k * Math.max(0.6, 1 - 0.04 * (nn - 1));
     rg.spin = (Math.random() < 0.5 ? -1 : 1) * (1 + 3.5 * k * Math.random() + k) * heavy;
     rg.tiltAxis.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
     rg.tiltAmp = (0.06 + 0.25 * k * Math.random()) * heavy; rg.tiltT = 0;
@@ -849,7 +891,7 @@ function onDown(e) {
   }
   const rg = hitApple(x, y);
   if (delMode) {
-    if (rg) { if (rg.top) removeTop(rg); else removeApple(rg); if (!rigs.length) { placed = false; setDel(false); } }
+    if (rg) { if (rg.nodes.length > 1) removeTop(rg); else removeApple(rg); if (!rigs.length) { placed = false; setDel(false); } }
     return;
   }
   if (rg && beginPress(rg, 'touch')) touchRig = rg;
@@ -910,7 +952,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v25 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v26 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
