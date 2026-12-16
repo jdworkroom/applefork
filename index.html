@@ -775,13 +775,11 @@ function layoutAll() { for (const rg of rigs) layout(rg); }
 
 // ---------- input ----------
 let touchRig = null, delMode = false, addHeld = false;
-// apples are only added while the + button is held: hold it, then tap the floor with another finger
+// apples are only added while add mode is on: tap + to turn it on, tap the floor to place, tap + again to turn it off
 const addBtn = $('add');
 const setAdd = on => { addHeld = on; addBtn.classList.toggle('held', on); if (reticle) reticle.visible = on; if (on) setDel(false); };
-addBtn.addEventListener('pointerdown', e => { e.preventDefault(); try { addBtn.setPointerCapture(e.pointerId); } catch {} setAdd(true); });
-for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) addBtn.addEventListener(ev, () => setAdd(false));
-addBtn.addEventListener('contextmenu', e => e.preventDefault());
-function setDel(on) { delMode = on; $('del').classList.toggle('armed', on); }
+addBtn.addEventListener('click', () => setAdd(!addHeld));
+function setDel(on) { delMode = on; $('del').classList.toggle('armed', on); if (on && addHeld) setAdd(false); }
 $('del').addEventListener('click', () => setDel(!delMode));
 $('reset').addEventListener('click', () => {
   while (rigs.length) removeApple(rigs[0]);
@@ -865,7 +863,7 @@ const appModule = {
     if (DEBUG && (frame % 30) === 0) {
       const r = canvas.getBoundingClientRect(), el = $('err');
       el.style.display = 'block';
-      el.textContent = `v20 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
+      el.textContent = `v21 · scan ${scan ? 'y' : 'n ' + scanErr} · apples ${rigs.length} · win ${innerWidth}x${innerHeight} · canvas ${Math.round(r.width)}x${Math.round(r.height)} (${canvas.width}x${canvas.height}) · video ${video ? video.videoWidth + 'x' + video.videoHeight : '-'} · dpr ${devicePixelRatio} · hand ${handLm ? 'y' : 'n'}`;
     }
     drawHand(now);
     const sub = 4;
